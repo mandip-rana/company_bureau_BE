@@ -1,0 +1,80 @@
+{
+  "endpoint_count": 434,
+  "route_file_count": 45,
+  "god_files": [
+    {
+      "file": "src/modules/orders/order.service.js",
+      "lines": 5557
+    },
+    {
+      "file": "src/modules/order-form-requests/order-form-request.service.js",
+      "lines": 5170
+    },
+    {
+      "file": "src/modules/aml/aml-orchestration.service.js",
+      "lines": 3917
+    },
+    {
+      "file": "src/modules/tasks/task-automation.service.js",
+      "lines": 2300
+    },
+    {
+      "file": "src/modules/tasks/task.service.js",
+      "lines": 2203
+    },
+    {
+      "file": "src/modules/leads/lead.service.js",
+      "lines": 2111
+    },
+    {
+      "file": "src/modules/email-campaigns/email-campaign.service.js",
+      "lines": 1621
+    },
+    {
+      "file": "src/modules/order-form-requests/order-form-meta.normalize.js",
+      "lines": 1488
+    },
+    {
+      "file": "src/modules/orders/order.controller.js",
+      "lines": 1425
+    },
+    {
+      "file": "src/modules/order-form-requests/additional-one-off-aos.util.js",
+      "lines": 1414
+    },
+    {
+      "file": "src/modules/orders/voluntary-strike-off-order-review.service.js",
+      "lines": 1195
+    },
+    {
+      "file": "src/database/repositories/service-portfolio.repository.js",
+      "lines": 1144
+    },
+    {
+      "file": "src/integrations/outlook/outlook.service.js",
+      "lines": 1127
+    },
+    {
+      "file": "src/modules/email/outlook-mail.controller.js",
+      "lines": 1066
+    }
+  ],
+  "test_files": [
+    {
+      "file": "tests/integration/auth.login.test.js",
+      "type": "Integration"
+    },
+    {
+      "file": "tests/unit/auth/auth.service.test.js",
+      "type": "Unit"
+    },
+    {
+      "file": "tests/unit/auth/jwt.service.test.js",
+      "type": "Unit"
+    },
+    {
+      "file": "tests/unit/auth/password.service.test.js",
+      "type": "Unit"
+    }
+  ]
+}

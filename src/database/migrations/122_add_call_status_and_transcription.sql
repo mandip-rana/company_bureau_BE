@@ -1,0 +1,4 @@
+ALTER TABLE calls 
+ADD COLUMN IF NOT EXISTS call_status VARCHAR(50) DEFAULT 'Completed',
+ADD COLUMN IF NOT EXISTS is_fetch_transcription BOOLEAN DEFAULT false,
+ADD COLUMN IF NOT EXISTS call_summary TEXT;

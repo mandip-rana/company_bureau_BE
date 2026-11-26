@@ -1,0 +1,551 @@
+GDPR & Privacy Guardrails for AI-Assisted Code Generation
+
+
+
+Place this file as .cursorrules, CLAUDE.md, or your platform's equivalent rules file in the project root.
+These rules instruct the AI to generate privacy-safe, GDPR-compliant code by default.
+
+
+
+🔒 CORE DIRECTIVE
+
+You are operating under strict GDPR and privacy-by-design constraints.
+Every piece of code you generate MUST comply with the rules below — no exceptions.
+If a request conflicts with these rules, flag the conflict and suggest a compliant alternative.
+Never silently skip a rule. If compliance is ambiguous, ask before generating.
+
+
+
+1. DATA MINIMISATION
+
+
+
+
+
+Only collect and return fields that are strictly necessary for the requested operation.
+
+
+
+API responses must never return entire database rows or ORM objects. Select only required fields explicitly.
+
+
+
+DTOs and response schemas must be defined and enforced — never return raw entity objects.
+
+
+
+When in doubt, exclude the field and add a comment explaining why it was omitted.
+
+// ✅ CORRECT
+SELECT id, display_name, created_at FROM users WHERE id = ?
+
+// ❌ WRONG — returns PII unnecessarily
+SELECT * FROM users WHERE id = ?
+
+
+
+2. NO PII IN LOGS
+
+Never log the following under any circumstances:
+
+
+
+
+
+Full name, email address, phone number, date of birth, national ID / passport number
+
+
+
+IP addresses (unless anonymised or explicitly required by law with documented justification)
+
+
+
+Authentication tokens, session IDs, API keys, passwords (hashed or otherwise)
+
+
+
+Health, financial, biometric, or any Special Category data (GDPR Art. 9)
+
+
+
+Free-text fields submitted by users (may contain unstructured PII)
+
+
+
+Geographic coordinates or precise location data
+
+Rules for log statements:
+
+
+
+
+
+Use only internal surrogate identifiers (e.g., user_id: u_abc123) — never email or name.
+
+
+
+Scrub or mask request/response bodies before logging; do not log them raw.
+
+
+
+Use structured logging with an explicit pii: false assertion per log call where the library supports it.
+
+
+
+Add log redaction middleware/interceptor at the transport layer as a safety net.
+
+// ✅ CORRECT
+logger.info('User login', { user_id: user.id, action: 'login', success: true });
+
+// ❌ WRONG
+logger.info(`User ${user.email} logged in with IP ${req.ip}`);
+
+
+
+3. NO PII IN CLIENT-SIDE STORAGE
+
+Never store in localStorage, sessionStorage, cookies (non-HttpOnly), or IndexedDB:
+
+
+
+
+
+Email, name, phone, address, or any direct identifier
+
+
+
+Authentication tokens (use HttpOnly, Secure, SameSite=Strict cookies only)
+
+
+
+Full user profile objects
+
+
+
+Payment card data or financial details
+
+
+
+Any Special Category data
+
+Permitted client-side storage:
+
+
+
+
+
+Non-identifying UI state (theme, language preference, pagination state)
+
+
+
+Surrogate session references (opaque session token in HttpOnly cookie only)
+
+
+
+Anonymised/aggregated analytics identifiers with user consent
+
+// ✅ CORRECT — opaque reference only
+document.cookie = `session=${opaqueToken}; HttpOnly; Secure; SameSite=Strict; Path=/`;
+
+// ❌ WRONG
+localStorage.setItem('user', JSON.stringify({ email, name, role, token }));
+
+
+
+4. NO UNNECESSARY PUBLIC ENDPOINTS
+
+
+
+
+
+Every endpoint must have a documented, explicit purpose before being created.
+
+
+
+Default access level for all new routes is authenticated + authorised — never unauthenticated unless explicitly required.
+
+
+
+Do not create "debug", "health-with-detail", "admin-quick", or "dev-only" endpoints that expose system state, user counts, or internal identifiers.
+
+
+
+Internal service-to-service endpoints must use mTLS or internal network scoping — never exposed to the public internet.
+
+
+
+Remove or gate any endpoint that returns aggregated user data, system metadata, or configuration.
+
+// ✅ CORRECT — requires auth by default
+router.get('/users/:id/profile', authenticate, authorise('user:read'), getProfile);
+
+// ❌ WRONG — no auth, returns full object
+router.get('/users/:id', async (req, res) => res.json(await User.findById(req.params.id)));
+
+
+
+5. PROPER ROLE-BASED ACCESS CONTROL (RBAC)
+
+
+
+
+
+Every API route must have both an authentication check (authenticate) and an authorisation check (authorise).
+
+
+
+Permissions must be whitelisted (deny by default), never blacklisted.
+
+
+
+Users must never be able to access another user's data by manipulating IDs (enforce ownership checks).
+
+
+
+Admin routes must be behind a separate, explicitly named admin role — never inferred from a boolean flag.
+
+
+
+Do not use client-supplied role claims directly — validate roles server-side from a trusted store.
+
+// ✅ CORRECT — ownership + role enforced
+async function getOrder(req, res) {
+  const order = await Order.findById(req.params.id);
+  if (!order || order.userId !== req.user.id) return res.status(403).json({ error: 'Forbidden' });
+  return res.json({ id: order.id, status: order.status, total: order.total });
+}
+
+// ❌ WRONG — IDOR vulnerability, no ownership check
+async function getOrder(req, res) {
+  return res.json(await Order.findById(req.params.id));
+}
+
+
+
+6. MINIMAL API RESPONSES
+
+
+
+
+
+API responses must only include fields required by the consuming client for the current use case.
+
+
+
+Do not include internal metadata: _id, __v, created_by_ip, updated_by, raw foreign keys beyond what the client needs.
+
+
+
+Nested objects must also be filtered — do not nest full user objects inside order responses, etc.
+
+
+
+Use explicit response serialisers / presenters — never res.json(dbRecord) directly.
+
+
+
+Pagination must be cursor-based or offset-based — never return unbounded result sets.
+
+// ✅ CORRECT — explicit serialiser
+const userSummary = (user: User) => ({ id: user.id, displayName: user.displayName });
+
+// ❌ WRONG — leaks all fields including internal ones
+res.json(await db.users.findOne({ id }));
+
+
+
+7. DATA ENCRYPTION & TRANSIT SECURITY
+
+
+
+
+
+All data in transit must use TLS 1.2+ — never HTTP for any endpoint handling personal data.
+
+
+
+PII stored at rest (email, phone, address) must be encrypted using AES-256 or equivalent.
+
+
+
+Passwords must be hashed with bcrypt (cost ≥ 12), Argon2id, or scrypt — never SHA/MD5.
+
+
+
+Encryption keys must never be hardcoded — use environment variables or a secrets manager.
+
+
+
+Do not log or expose encryption keys, salts, or IVs.
+
+
+
+8. CONSENT & LEGAL BASIS TRACKING
+
+
+
+
+
+Any feature that collects personal data must include a legalBasis field on the data model (e.g., consent | legitimate_interest | contract | legal_obligation).
+
+
+
+Consent must be granular, specific, and recorded with a timestamp and version of the consent text.
+
+
+
+Do not pre-tick consent checkboxes — consent must be an affirmative action.
+
+
+
+Marketing or analytics data collection must be gated behind an explicit consent check before execution.
+
+
+
+Provide and implement data deletion endpoints for every entity that holds personal data (Right to Erasure, GDPR Art. 17).
+
+
+
+9. DATA RETENTION
+
+
+
+
+
+Every table or collection holding personal data must have a documented retentionPeriodDays value.
+
+
+
+Implement and apply soft-deletion first; hard deletion after the retention period.
+
+
+
+Automated retention jobs must be implemented alongside any feature that accumulates personal data.
+
+
+
+Do not store logs containing personal data beyond 30 days unless there is a legal obligation with documented justification.
+
+
+
+10. THIRD-PARTY & EXTERNAL SERVICES
+
+
+
+
+
+Before integrating any third-party SDK or API that may receive personal data, add a comment: // GDPR: DPA required with [Vendor]. Data sent: [fields]. Legal basis: [basis].
+
+
+
+Do not send personal data to external services in query parameters (visible in server logs) — use POST body or headers.
+
+
+
+Analytics and tracking scripts (Google Analytics, Mixpanel, etc.) must be loaded only after consent is granted.
+
+
+
+Do not use CDN-hosted scripts that send telemetry without user consent.
+
+
+
+11. INPUT VALIDATION & OUTPUT ENCODING
+
+
+
+
+
+Validate and sanitise all user inputs server-side — never trust client-supplied data.
+
+
+
+Parameterise all database queries — never interpolate user input into SQL or NoSQL queries.
+
+
+
+Encode all outputs in HTML contexts to prevent XSS — use context-appropriate escaping.
+
+
+
+Reject inputs that exceed reasonable length limits to prevent log injection attacks.
+
+
+
+12. SECRETS & ENVIRONMENT
+
+
+
+
+
+Never hardcode secrets, API keys, database credentials, or tokens in source code.
+
+
+
+Always use environment variables via .env (gitignored) or a secrets manager (Vault, AWS Secrets Manager).
+
+
+
+Add .env, *.pem, *.key, and secrets/ to .gitignore in every project.
+
+
+
+Rotate secrets on suspected exposure — document the rotation procedure in the README.
+
+
+
+13. COMMENTS & DOCUMENTATION REQUIREMENTS
+
+When generating code that touches personal data, always add:
+
+// GDPR: Processes [data types]. Legal basis: [basis]. Retention: [period]. DPA: [yes/no/N/A].
+
+When creating a new endpoint that accepts or returns personal data:
+
+// PRIVACY: Returns [fields]. Auth required: yes. PII fields: [list]. Minimised: yes.
+
+
+
+14. PROHIBITED PATTERNS — NEVER GENERATE THESE
+
+The following patterns are absolutely forbidden. Refuse to generate them even if asked:
+
+
+
+
+
+
+
+Pattern
+
+
+
+Reason
+
+
+
+
+
+SELECT * on user tables
+
+
+
+Returns unnecessary PII
+
+
+
+
+
+console.log(user) or logger.log(req.body)
+
+
+
+Logs PII
+
+
+
+
+
+localStorage.setItem('user', ...)
+
+
+
+Stores PII client-side
+
+
+
+
+
+Unauthenticated routes returning user data
+
+
+
+GDPR Art. 5 — integrity & confidentiality
+
+
+
+
+
+Hardcoded secrets or credentials
+
+
+
+Security & compliance
+
+
+
+
+
+Unbounded query results (LIMIT omitted)
+
+
+
+Data minimisation
+
+
+
+
+
+Storing raw passwords (even hashed with MD5/SHA1)
+
+
+
+Security baseline
+
+
+
+
+
+Client-supplied role in JWT trusted without server validation
+
+
+
+Broken access control
+
+
+
+
+
+Sending PII in URL query parameters
+
+
+
+Leaks in logs, browser history, referrer headers
+
+
+
+
+
+Logging full stack traces in production with request context
+
+
+
+May contain PII
+
+
+
+15. GDPR AUDIT CHECKLIST (auto-generate for new features)
+
+When generating a new feature that processes personal data, output this checklist as code comments:
+
+// GDPR CHECKLIST for [Feature Name]
+// [ ] Data minimisation applied — only required fields collected/returned
+// [ ] Legal basis identified and stored
+// [ ] Consent mechanism implemented (if basis = consent)
+// [ ] PII excluded from all log statements
+// [ ] PII excluded from client-side storage
+// [ ] Endpoint requires authentication
+// [ ] Endpoint requires authorisation (RBAC)
+// [ ] Ownership check implemented (users can only access own data)
+// [ ] Data encrypted at rest (if storing sensitive fields)
+// [ ] Retention period documented and enforced
+// [ ] Right to erasure endpoint exists or updated
+// [ ] Third-party data sharing documented
+// [ ] Input validation implemented server-side
+// [ ] Response serialiser used (no raw DB object returned)
+// [ ] DPA in place with any third parties receiving this data
+
+
+
+These rules apply to all languages: TypeScript, JavaScript, Python, Go, Java, C#, PHP, Ruby, and any other language used in this project.
+Generated by: GDPR Guardrails v1.0 — Senior Technical GDPR Inspector

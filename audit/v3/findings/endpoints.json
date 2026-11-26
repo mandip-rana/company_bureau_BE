@@ -1,0 +1,337 @@
+[
+  {
+    "title": "Shared JWT Secret Across Two Distinct Auth Planes (CRM users vs PA Portal clients)",
+    "severity": "critical",
+    "evidence": [
+      "src/modules/auth/jwt.service.js (lines 8-20)",
+      "src/modules/pa-portal/pa-portal-jwt.service.js (lines 7-19)",
+      "src/middleware/auth.middleware.js (lines 10-44)",
+      "src/middleware/pa-portal-auth.middleware.js (lines 5-22)"
+    ],
+    "status": "new",
+    "recommendation": "Both planes sign tokens with the same JWT_SECRET (jwtConfig.accessToken.secret) but rely solely on a 'type' claim to distinguish them. authMiddleware does not reject tokens where decoded.type === 'pa_portal', and paPortalAuthMiddleware does not reject tokens where type is absent (regular CRM access tokens). Introduce separate secrets (e.g. PA_PORTAL_JWT_SECRET) for the PA portal plane, enforce that each middleware rejects any token whose 'type' claim does not match the expected plane, and verify the issuer/audience claims.",
+    "related": [],
+    "id": "PUB-001"
+  },
+  {
+    "title": "PA Portal Token Accepted by CRM authMiddleware (Cross-Plane Token Confusion)",
+    "severity": "critical",
+    "evidence": [
+      "src/middleware/auth.middleware.js (lines 23-36)",
+      "src/modules/pa-portal/pa-portal-jwt.service.js (lines 7-28)"
+    ],
+    "status": "new",
+    "recommendation": "authMiddleware only checks that the JWT is structurally valid and verifies with the shared secret; it does not inspect the 'type' claim. A PA portal token (type='pa_portal') will therefore pass authMiddleware and grant access to every CRM route protected only by authMiddleware (no RBAC check). Add an explicit assertion in authMiddleware that decoded.type is NOT 'pa_portal' (or enforce a positive type claim of 'access'). Mirror this fix in paPortalAuthMiddleware to reject non-pa_portal tokens.",
+    "related": [],
+    "id": "PUB-002"
+  },
+  {
+    "title": "POST /api/v1/aml/authenticate \u2014 Unauthenticated AML Token Issuance",
+    "severity": "high",
+    "evidence": [
+      "src/integrations/aml/aml.routes.js (line 38)"
+    ],
+    "status": "new",
+    "recommendation": "This endpoint has no middleware at all and presumably issues or validates AML credentials. Protect it with at minimum authMiddleware and preferably a requirePermission(AML_RBAC_SECTIONS, RBAC_ACTIONS.CREATE) guard so only authorised CRM users can trigger AML authentication flows.",
+    "related": [],
+    "id": "PUB-003"
+  },
+  {
+    "title": "Outlook Webhook Endpoints Fully Public (No Auth, No Signature Verification)",
+    "severity": "high",
+    "evidence": [
+      "src/integrations/outlook/outlook.routes.js (lines 16-17)"
+    ],
+    "status": "new",
+    "recommendation": "POST and GET /api/v1/outlook/webhooks/graph have an empty middleware array. Microsoft Graph webhook calls carry a validationToken or client-state secret. Add a middleware that validates the client state secret (constant-time comparison) before processing the payload. Without this, any external party can inject arbitrary webhook events.",
+    "related": [],
+    "id": "PUB-004"
+  },
+  {
+    "title": "Outlook Auth/Status and Permissions Endpoints Fully Public",
+    "severity": "high",
+    "evidence": [
+      "src/integrations/outlook/outlook.routes.js (lines 18, 21, 29)"
+    ],
+    "status": "new",
+    "recommendation": "GET /api/v1/outlook/health, GET /api/v1/outlook/auth/status, and GET /api/v1/outlook/permissions expose integration state and OAuth configuration without any authentication. At minimum apply authMiddleware; auth/status and permissions likely warrant an admin-level RBAC check as they may reveal OAuth client configuration.",
+    "related": [],
+    "id": "PUB-005"
+  },
+  {
+    "title": "POST /api/v1/docusign/webhook Protected by CRM authMiddleware Instead of Webhook Signature Guard",
+    "severity": "high",
+    "evidence": [
+      "src/integrations/docusign/docusign.routes.js (line 7)"
+    ],
+    "status": "new",
+    "recommendation": "DocuSign webhooks are sent by DocuSign's servers with an HMAC signature, not a CRM Bearer token. Replacing authMiddleware with a docusign-specific HMAC signature validation middleware means legitimate DocuSign callbacks will fail while the current setup would accept any valid CRM user token or a crafted request. Implement a dedicated webhookGuard for DocuSign (similar to amlWebhookGuard) and remove authMiddleware from this route.",
+    "related": [],
+    "id": "PUB-006"
+  },
+  {
+    "title": "Dropdown Endpoints Fully Public \u2014 May Expose Internal Enumeration Data",
+    "severity": "medium",
+    "evidence": [
+      "src/modules/dropdowns/dropdown.routes.js (lines 6-8)"
+    ],
+    "status": "new",
+    "recommendation": "GET /api/v1/dropdowns/list, /dropdowns/sub-services, and /dropdowns/:key have no middleware. If these return internal business-specific enumeration values (service types, status codes, etc.) they should at minimum require authMiddleware so unauthenticated callers cannot enumerate internal data. Evaluate whether public access is intentional.",
+    "related": [],
+    "id": "PUB-007"
+  },
+  {
+    "title": "Order Form Prefill and Price Endpoints Fully Public \u2014 Potential Business-Logic Data Leakage",
+    "severity": "medium",
+    "evidence": [
+      "src/modules/order-form/order-form.routes.js (lines 14, 16)"
+    ],
+    "status": "new",
+    "recommendation": "GET /api/v1/order-forms/prefill and GET /api/v1/order-forms/price have no middleware. If these return client-specific pricing, prefilled personal data, or service configuration, they should require at minimum authMiddleware. Confirm whether intentionally public (e.g. for client-facing forms), and if so ensure responses contain no internal data.",
+    "related": [],
+    "id": "PUB-008"
+  },
+  {
+    "title": "POST /api/v1/order-form-requests/submit Fully Public \u2014 Unauthenticated Order Submission",
+    "severity": "medium",
+    "evidence": [
+      "src/modules/order-form-requests/order-form-request.routes.js (line 7)"
+    ],
+    "status": "new",
+    "recommendation": "This endpoint has no middleware and accepts form submissions that likely create or mutate order-form-request records. If this is intentionally a public-facing submission endpoint (e.g. linked from a client email), ensure strict input validation, rate-limiting, and CSRF protection. If it is an internal endpoint, add authMiddleware.",
+    "related": [],
+    "id": "PUB-009"
+  },
+  {
+    "title": "Duplicate Route Registration for GET /api/v1/outlook-mail/connect (One Public, One Protected)",
+    "severity": "high",
+    "evidence": [
+      "src/modules/email/outlook.routes.js (line 28)",
+      "src/modules/email/outlook.routes.js (line 30)"
+    ],
+    "status": "new",
+    "recommendation": "The same GET path /api/v1/outlook-mail/connect is registered twice \u2014 once with no middleware (line 28) and once with authMiddleware + requirePermission (line 30). Express resolves to the first matching handler, meaning the protected registration is dead code and the route is effectively public. Remove the unauthenticated registration and keep only the protected one.",
+    "related": [],
+    "id": "PUB-010"
+  },
+  {
+    "title": "OAuth Callback and Config Endpoints Publicly Accessible",
+    "severity": "medium",
+    "evidence": [
+      "src/modules/email/outlook.routes.js (lines 36-37)"
+    ],
+    "status": "new",
+    "recommendation": "GET /api/v1/outlook-mail/callback and GET /api/v1/outlook-mail/oauth-config have no middleware. The callback receives OAuth authorization codes which must be kept confidential; add CSRF state-parameter validation at minimum. The oauth-config endpoint may expose client IDs/redirect URIs and should be protected by authMiddleware.",
+    "related": [],
+    "id": "PUB-011"
+  },
+  {
+    "title": "Email Open Tracking Pixels Fully Public \u2014 Acceptable But Should Be Noted",
+    "severity": "informational",
+    "evidence": [
+      "src/modules/email-campaigns/email-campaigns.routes.js (lines 11-12)"
+    ],
+    "status": "new",
+    "recommendation": "GET /api/v1/email-campaigns/track/open/:token and /track/open/:token.gif are intentionally public (required for pixel tracking). Ensure the token is opaque and cannot be enumerated to extract recipient information, and that the handler does not leak internal data in its response.",
+    "related": [],
+    "id": "PUB-012"
+  },
+  {
+    "title": "PATCH/POST /api/v1/outlook-mail/\u2026/messages/:messageId/read Missing RBAC Permission Check",
+    "severity": "medium",
+    "evidence": [
+      "src/modules/email/outlook.routes.js (lines 107-108)"
+    ],
+    "status": "new",
+    "recommendation": "PATCH and POST mark-as-read endpoints only have authMiddleware with no requirePermission guard, while adjacent message operations (delete, restore, reply) do require RBAC. Add requirePermission(RBAC_SECTIONS.EMAILS, RBAC_ACTIONS.EDIT) for consistency and to prevent any authenticated user from marking messages read across mailboxes.",
+    "related": [],
+    "id": "PUB-013"
+  },
+  {
+    "title": "POST /api/v1/orders/:order_id/services/:service_id/documents Missing RBAC Permission Check",
+    "severity": "medium",
+    "evidence": [
+      "src/modules/orders/order.routes.js (lines 92-98)"
+    ],
+    "status": "new",
+    "recommendation": "This document upload endpoint only has authMiddleware and the multer upload middleware \u2014 no requirePermission check \u2014 while the adjacent GET for the same resource requires RBAC_SECTIONS.ORDERS VIEW. Add requirePermission(RBAC_SECTIONS.ORDERS, RBAC_ACTIONS.CREATE) before the upload middleware.",
+    "related": [],
+    "id": "PUB-014"
+  },
+  {
+    "title": "POST /api/v1/orders/:order_id/services/:service_id/readymade-company/confirm-sold Missing RBAC",
+    "severity": "medium",
+    "evidence": [
+      "src/modules/orders/order.routes.js (line 295)"
+    ],
+    "status": "new",
+    "recommendation": "This state-mutating endpoint has only authMiddleware but no requirePermission check. Selling/confirming a readymade company is a significant business action. Add requirePermission(RBAC_SECTIONS.ORDERS, RBAC_ACTIONS.EDIT) to prevent any authenticated user from triggering this action.",
+    "related": [],
+    "id": "PUB-015"
+  },
+  {
+    "title": "Document Template Create/List Routes Missing RBAC Permission Checks",
+    "severity": "medium",
+    "evidence": [
+      "src/modules/document-generation/document-templates.routes.js (lines 8-9)"
+    ],
+    "status": "new",
+    "recommendation": "POST /api/v1/templates/create and GET /api/v1/templates/list have only authMiddleware. Template creation is a privileged administrative action. Apply appropriate requirePermission guards (e.g. SETTINGS or a dedicated TEMPLATES section) to both endpoints.",
+    "related": [],
+    "id": "PUB-016"
+  },
+  {
+    "title": "Readymade Company CRUD Routes Missing RBAC Permission Checks",
+    "severity": "medium",
+    "evidence": [
+      "src/modules/readymade-companies/readymade-company.routes.js (lines 8-14)"
+    ],
+    "status": "new",
+    "recommendation": "All readymade company endpoints (create, list, search, director-history, delete, get, update) have only authMiddleware with no requirePermission guards. Add appropriate RBAC checks \u2014 at minimum separate VIEW from CREATE/EDIT/DELETE actions.",
+    "related": [],
+    "id": "PUB-017"
+  },
+  {
+    "title": "Shelf Director CRUD Routes Missing RBAC Permission Checks",
+    "severity": "medium",
+    "evidence": [
+      "src/modules/shelf-directors/shelf-director.routes.js (lines 8-14)"
+    ],
+    "status": "new",
+    "recommendation": "All shelf-director endpoints have only authMiddleware. Shelf directors are financial/legal entities; add requirePermission checks to restrict creation, update, and deletion to privileged roles.",
+    "related": [],
+    "id": "PUB-018"
+  },
+  {
+    "title": "Commission /access and /me Routes Missing RBAC Scoping",
+    "severity": "low",
+    "evidence": [
+      "src/modules/commission/commission.routes.js (lines 13, 16)"
+    ],
+    "status": "new",
+    "recommendation": "GET /api/v1/commission/access and /api/v1/commission/me have only authMiddleware. While these are user-scoped endpoints, they should have at minimum an explicit requirePermission guard to ensure only users with commission visibility can access their own data, preventing information disclosure if RBAC roles are misconfigured.",
+    "related": [],
+    "id": "PUB-019"
+  },
+  {
+    "title": "Activities, Dashboard, Departments, Services, Telephony, Xero, CRO Routes Missing RBAC",
+    "severity": "medium",
+    "evidence": [
+      "src/modules/activities/activities.routes.js (line 5)",
+      "src/modules/dashboard/dashboard.routes.js (line 5)",
+      "src/modules/departments/departments.routes.js (lines 13-15)",
+      "src/modules/services/services.routes.js (lines 7-12)",
+      "src/integrations/telephony/telephony.routes.js (lines 5-7)",
+      "src/integrations/xero/xero.routes.js (lines 5-7)",
+      "src/integrations/cro/cro.routes.js (lines 5-7)"
+    ],
+    "status": "new",
+    "recommendation": "Multiple authenticated-only endpoints cover sensitive business data (call initiation, invoice sync, company director lookups, dashboard KPIs) but have no requirePermission guard. Any authenticated user \u2014 including low-privilege PA portal users if cross-plane token confusion exists \u2014 can access these. Apply appropriate RBAC section/action guards to each group.",
+    "related": [],
+    "id": "PUB-020"
+  },
+  {
+    "title": "Legacy 'admin' Role Bypasses All RBAC Checks",
+    "severity": "medium",
+    "evidence": [
+      "src/rbac/rbac.middleware.js (line 29)"
+    ],
+    "status": "new",
+    "recommendation": "The RBAC middleware short-circuits with next() for any JWT containing role='admin', bypassing all permission checks. This legacy bypass means a compromised or forged token with role='admin' grants unrestricted access to every protected route. Migrate to the Matrix RBAC role-ID system for all users including admins, or at minimum enforce that the 'admin' role value can only be set server-side and document the bypass explicitly.",
+    "related": [],
+    "id": "PUB-021"
+  },
+  {
+    "title": "AML Webhook Guard Uses String Equality (Timing-Attack Vulnerable) Secret Comparison",
+    "severity": "medium",
+    "evidence": [
+      "src/integrations/aml/aml.routes.js (line 31)",
+      "src/integrations/aml/aml.routes.js (line 44)"
+    ],
+    "status": "new",
+    "recommendation": "The semgrep finding confirms string comparison (===) is used in the amlWebhookGuard. Replace the equality comparison with crypto.timingSafeEqual() to prevent timing-based secret extraction. The same pattern should be verified in callsWebhookGuard.",
+    "related": [],
+    "id": "PUB-022"
+  },
+  {
+    "title": "set-password, reset-password, and refresh Token Types Signed with Same Secret as Access Tokens",
+    "severity": "medium",
+    "evidence": [
+      "src/modules/auth/jwt.service.js (lines 67-90)",
+      "src/modules/auth/jwt.service.js (lines 92-104)"
+    ],
+    "status": "new",
+    "recommendation": "signSetPasswordToken and signResetPasswordToken use jwtConfig.accessToken.secret (JWT_SECRET), the same secret as regular access tokens. A set-password or reset-password token's 'type' claim is the only thing preventing it from being used as an access token if authMiddleware does not check the type. Ensure authMiddleware explicitly rejects tokens with type='set_password' or type='reset_password', or use dedicated secrets for these token types.",
+    "related": [],
+    "id": "PUB-023"
+  },
+  {
+    "title": "Hardcoded Credentials in Repository Files (Semgrep Findings)",
+    "severity": "high",
+    "evidence": [
+      "src/database/repositories/password-reset-otp.repository.js (line 5)",
+      "src/database/repositories/user.repository.js (lines 17, 19)",
+      "src/database/repositories/role.repository.js (line 6)"
+    ],
+    "status": "new",
+    "recommendation": "Semgrep identified hardcoded password and username literals in repository files. Remove all hardcoded credentials and replace with environment variable references. Rotate any credentials that were previously hardcoded and may have been exposed in source control.",
+    "related": [],
+    "id": "PUB-024"
+  },
+  {
+    "title": "XSS in AML Route Handler \u2014 User Input Reflected in Response",
+    "severity": "high",
+    "evidence": [
+      "src/integrations/aml/aml.routes.js (line 199)"
+    ],
+    "status": "new",
+    "recommendation": "Semgrep identified untrusted user input reflected directly in a response at line 199 of aml.routes.js, which can cause reflected XSS. Sanitize or encode all user-controlled values before including them in HTTP responses. Use a Content-Security-Policy header and ensure API responses use application/json content type.",
+    "related": [],
+    "id": "PUB-025"
+  },
+  {
+    "title": "Dependency Vulnerabilities \u2014 High/Critical Severity npm Packages",
+    "severity": "high",
+    "evidence": [
+      "package.json (line 0)"
+    ],
+    "status": "new",
+    "recommendation": "npm audit reports multiple high-severity vulnerabilities including: @mapbox/node-pre-gyp, basic-ftp path traversal, flatted DoS, form-data CRLF injection, lodash code injection via template, minimatch ReDoS, multer DoS, nodemailer domain confusion, path-to-regexp ReDoS, picomatch injection, socket.io unbounded attachments, systeminformation command injection, node-tar path traversal, and ws memory disclosure. Run 'npm audit fix' and update all affected packages. For packages without available fixes, evaluate mitigating controls or replacements.",
+    "related": [],
+    "id": "PUB-026"
+  },
+  {
+    "title": "'no-undef' \u2014 isValidId Used Without Import in thread.controller.js (Runtime Crash Risk)",
+    "severity": "high",
+    "evidence": [
+      "src/modules/threads/thread.controller.js (line 325)"
+    ],
+    "status": "new",
+    "recommendation": "ESLint reports isValidId is used but not defined at line 325 of thread.controller.js. This will throw a ReferenceError at runtime when the affected code path is reached, effectively causing a denial of service on that endpoint. Import or define isValidId before use.",
+    "related": [],
+    "id": "PUB-027"
+  },
+  {
+    "title": "Constant Condition in email-campaign.service.js \u2014 Dead or Incorrect Logic Branch",
+    "severity": "medium",
+    "evidence": [
+      "src/modules/email-campaigns/email-campaign.service.js (line 1222)"
+    ],
+    "status": "new",
+    "recommendation": "ESLint reports an 'unexpected constant condition' at line 1222. Constant conditions in service logic indicate either dead code (one branch never executes) or a logic bug that may cause incorrect campaign processing. Review and fix the condition.",
+    "related": [],
+    "id": "PUB-028"
+  },
+  {
+    "title": "Empty catch/block Statements Silently Swallow Errors",
+    "severity": "medium",
+    "evidence": [
+      "src/modules/email/email-assignment.service.js (line 53)",
+      "src/modules/tasks/task-automation.service.js (line 1714)"
+    ],
+    "status": "new",
+    "recommendation": "Empty block statements (empty catch blocks) silently discard exceptions, making failures invisible and potentially leaving the application in an inconsistent state. Add at minimum error logging in each empty block, and determine whether the exception should propagate.",
+    "related": [],
+    "id": "PUB-029"
+  }
+]

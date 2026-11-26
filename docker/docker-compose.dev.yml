@@ -1,0 +1,68 @@
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.dev
+    container_name: company-bureau
+    ports:
+      - "3001:3000"
+    env_file:
+      - ../.env
+    environment:
+      - NODE_ENV=development
+      - PORT=3000
+      - REDIS_HOST=redis
+    volumes:
+      # mount full project (better than only ./src)
+      - ..:/app
+      - /app/node_modules
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - crm-network
+
+  postgres:
+    image: postgres:15-alpine
+    container_name: company-bureau-db
+    environment:
+      POSTGRES_DB: company_bureau_db
+      POSTGRES_USER: company_bureau
+      POSTGRES_PASSWORD: company_bureau_pwd
+    ports:
+      - "5436:5432"
+    volumes:
+      - postgres_crm_data:/var/lib/postgresql/data
+      - ../docker/postgres-init/01-create-app-user.sql:/docker-entrypoint-initdb.d/01-create-app-user.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U company_bureau -d company_bureau_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - crm-network
+
+  redis:
+    image: redis:7-alpine
+    container_name: company-bureau-redis
+    ports:
+      - "6381:6379"
+    volumes:
+      - redis_crm_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - crm-network
+
+volumes:
+  postgres_crm_data:
+  redis_crm_data:
+
+networks:
+  crm-network:
+    driver: bridge
